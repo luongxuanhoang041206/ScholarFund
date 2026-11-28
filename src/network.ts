@@ -69,9 +69,11 @@ export const NETWORK_CONFIGS: Record<NetworkId, NetworkConfig> = {
   },
   preprod: {
     networkId: 'preprod',
-    indexer:   'https://indexer.preprod.midnight.network/api/v4/graphql',
-    indexerWS: 'wss://indexer.preprod.midnight.network/api/v4/graphql/ws',
-    node:      'https://rpc.preprod.midnight.network',
+    // Midnight retired its hosted Preprod RPC/indexer in October 2026.
+    // Blockfrost now serves both and requires a project_id on each request.
+    indexer:   'https://midnight-preprod.blockfrost.io/api/v0',
+    indexerWS: 'wss://midnight-preprod.blockfrost.io/api/v0/ws',
+    node:      'https://rpc.midnight-preprod.blockfrost.io',
     proofServer: 'http://127.0.0.1:6300',
     faucet: 'https://midnight-tmnight-preprod.nethermind.dev',
     composeServices: ['proof-server'],
@@ -179,6 +181,14 @@ function applyEnvOverrides(base: NetworkConfig, env: NodeJS.ProcessEnv): Network
   return out;
 }
 
+function addBlockfrostProjectId(endpoint: string, projectId: string): string {
+  const url = new URL(endpoint);
+  if (url.hostname === 'blockfrost.io' || url.hostname.endsWith('.blockfrost.io')) {
+    url.searchParams.set('project_id', projectId);
+  }
+  return url.toString();
+}
+
 export function resolveNetwork(opts: ResolveOptions = {}): ResolveResult {
   const argv = opts.argv ?? process.argv;
   const env = opts.env ?? process.env;
@@ -203,6 +213,21 @@ export function resolveNetwork(opts: ResolveOptions = {}): ResolveResult {
   }
 
   const config = applyEnvOverrides(NETWORK_CONFIGS[network], env);
+  if (network === 'preprod') {
+    const projectId = env.BLOCKFROST_PROJECT_ID?.trim();
+    const blockfrostEndpoint = [config.node, config.indexer, config.indexerWS].some((endpoint) => {
+      const hostname = new URL(endpoint).hostname;
+      return hostname === 'blockfrost.io' || hostname.endsWith('.blockfrost.io');
+    });
+    if (blockfrostEndpoint && !projectId) {
+      throw new Error('Preprod Blockfrost endpoints require BLOCKFROST_PROJECT_ID. Set it in your shell; do not commit the token.');
+    }
+    if (projectId) {
+      config.node = addBlockfrostProjectId(config.node, projectId);
+      config.indexer = addBlockfrostProjectId(config.indexer, projectId);
+      config.indexerWS = addBlockfrostProjectId(config.indexerWS, projectId);
+    }
+  }
   return { network, config, source };
 }
 

@@ -58,3 +58,7 @@ temp/
 
 # Midnight wallet sync state (per-network serialized wallet state cache)
 .midnight-wallet-state/
+
+# Encrypted wallet/contract private state and local M2 deployment metadata
+midnight-level-db/
+.scholarfund-m2-local-deployment.json

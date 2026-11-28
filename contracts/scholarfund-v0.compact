@@ -1,0 +1,375 @@
+pragma language_version >= 0.23;
+
+import CompactStandardLibrary;
+
+// Compact ledger fields are public. Only opaque IDs, policy commitments,
+// role-key commitments, workflow states, and award aggregates are recorded.
+enum FundStatus { DRAFT, OPEN, CLOSED }
+enum CriteriaStatus { DRAFT, PUBLISHED }
+enum ApplicationStatus {
+  DRAFT,
+  PROOF_PENDING,
+  INELIGIBLE,
+  ELIGIBLE,
+  DECISION_PENDING,
+  APPROVED,
+  REJECTED,
+  AWARDED,
+  PAYOUT_RECORDED
+}
+enum PayoutStatus { RECORDED, SIMULATED_SETTLED, SIMULATED_FAILED }
+
+// Each role secret is supplied by a private witness. Role commitments are
+// domain-separated so the same secret cannot be reused across roles.
+witness donorSecret(): Bytes<32>;
+witness fixtureIssuerSecret(): Bytes<32>;
+witness committeeSecret(): Bytes<32>;
+witness applicantSecret(): Bytes<32>;
+
+export sealed ledger donorAuthorization: Bytes<32>;
+export sealed ledger fixtureIssuerAuthorization: Bytes<32>;
+
+export ledger committeeMembers: Map<Bytes<32>, Boolean>;
+
+export ledger fundStatus: Map<Bytes<32>, FundStatus>;
+export ledger fundCampaign: Map<Bytes<32>, Bytes<32>>;
+export ledger fundBudget: Map<Bytes<32>, Uint<64>>;
+export ledger fundAwardCap: Map<Bytes<32>, Uint<32>>;
+export ledger fundApplicationStart: Map<Bytes<32>, Uint<64>>;
+export ledger fundApplicationEnd: Map<Bytes<32>, Uint<64>>;
+export ledger fundAwardedTotal: Map<Bytes<32>, Uint<64>>;
+export ledger fundAwardCount: Map<Bytes<32>, Uint<32>>;
+
+export ledger criteriaStatus: Map<Bytes<32>, CriteriaStatus>;
+export ledger criteriaFund: Map<Bytes<32>, Bytes<32>>;
+export ledger criteriaCampaign: Map<Bytes<32>, Bytes<32>>;
+export ledger criteriaOrdinal: Map<Bytes<32>, Uint<32>>;
+export ledger criteriaCommitment: Map<Bytes<32>, Bytes<32>>;
+export ledger latestCriteria: Map<Bytes<32>, Bytes<32>>;
+
+export ledger applicationStatus: Map<Bytes<32>, ApplicationStatus>;
+export ledger applicationFund: Map<Bytes<32>, Bytes<32>>;
+export ledger applicationCampaign: Map<Bytes<32>, Bytes<32>>;
+export ledger applicationCriteria: Map<Bytes<32>, Bytes<32>>;
+export ledger applicationAuthorization: Map<Bytes<32>, Bytes<32>>;
+export ledger usedNullifiers: Map<Bytes<32>, Boolean>;
+export ledger applicationDecisionCode: Map<Bytes<32>, Uint<16>>;
+export ledger applicationDecisionCriteria: Map<Bytes<32>, Bytes<32>>;
+
+export ledger awardByApplication: Map<Bytes<32>, Bytes<32>>;
+export ledger awardApplication: Map<Bytes<32>, Bytes<32>>;
+export ledger awardAmount: Map<Bytes<32>, Uint<64>>;
+export ledger awardCriteria: Map<Bytes<32>, Bytes<32>>;
+
+export ledger payoutByAward: Map<Bytes<32>, Bytes<32>>;
+export ledger payoutAward: Map<Bytes<32>, Bytes<32>>;
+export ledger payoutMockReference: Map<Bytes<32>, Bytes<32>>;
+export ledger payoutStatus: Map<Bytes<32>, PayoutStatus>;
+
+export pure circuit donorKey(secret: Bytes<32>): Bytes<32> {
+  return persistentHash<Vector<2, Bytes<32>>>([
+    pad(32, "scholarfund:role:donor:v1"), secret
+  ]);
+}
+
+export pure circuit fixtureIssuerKey(secret: Bytes<32>): Bytes<32> {
+  return persistentHash<Vector<2, Bytes<32>>>([
+    pad(32, "sf:role:fixture-issuer:v1"), secret
+  ]);
+}
+
+export pure circuit committeeKey(secret: Bytes<32>): Bytes<32> {
+  return persistentHash<Vector<2, Bytes<32>>>([
+    pad(32, "scholarfund:role:committee:v1"), secret
+  ]);
+}
+
+circuit claimNullifier(campaignId: Bytes<32>, secret: Bytes<32>): Bytes<32> {
+  return persistentHash<Vector<4, Bytes<32>>>([
+    pad(32, "sf:application:nullifier:v1"), campaignId, kernel.self().bytes, secret
+  ]);
+}
+
+circuit applicationAuthorizationKey(
+  applicationId: Bytes<32>,
+  campaignId: Bytes<32>,
+  secret: Bytes<32>
+): Bytes<32> {
+  return persistentHash<Vector<4, Bytes<32>>>([
+    pad(32, "sf:application:authorization:v1"),
+    applicationId,
+    campaignId,
+    secret
+  ]);
+}
+
+constructor(donorKeyCommitment: Bytes<32>, fixtureIssuerKeyCommitment: Bytes<32>) {
+  donorAuthorization = disclose(donorKeyCommitment);
+  fixtureIssuerAuthorization = disclose(fixtureIssuerKeyCommitment);
+}
+
+export circuit addCommitteeMember(memberKeyCommitment: Bytes<32>): [] {
+  assert(donorKey(donorSecret()) == donorAuthorization, "Unauthorized donor");
+  const key = disclose(memberKeyCommitment);
+  assert(!committeeMembers.member(key), "Committee member already exists");
+  committeeMembers.insert(key, true);
+}
+
+export circuit createFund(
+  fundId: Bytes<32>,
+  campaignId: Bytes<32>,
+  budget: Uint<64>,
+  awardCap: Uint<32>,
+  applicationStart: Uint<64>,
+  applicationEnd: Uint<64>
+): [] {
+  assert(donorKey(donorSecret()) == donorAuthorization, "Unauthorized donor");
+  const id = disclose(fundId);
+  assert(!fundStatus.member(id), "Fund already exists");
+  assert(budget > 0, "Budget must be positive");
+  assert(awardCap > 0, "Award capacity must be positive");
+  assert(applicationStart < applicationEnd, "Invalid application period");
+
+  fundStatus.insert(id, FundStatus.DRAFT);
+  fundCampaign.insert(id, disclose(campaignId));
+  fundBudget.insert(id, disclose(budget));
+  fundAwardCap.insert(id, disclose(awardCap));
+  fundApplicationStart.insert(id, disclose(applicationStart));
+  fundApplicationEnd.insert(id, disclose(applicationEnd));
+  fundAwardedTotal.insert(id, 0);
+  fundAwardCount.insert(id, 0);
+}
+
+export circuit configureFund(
+  fundId: Bytes<32>,
+  budget: Uint<64>,
+  awardCap: Uint<32>,
+  applicationStart: Uint<64>,
+  applicationEnd: Uint<64>
+): [] {
+  assert(donorKey(donorSecret()) == donorAuthorization, "Unauthorized donor");
+  const id = disclose(fundId);
+  assert(fundStatus.member(id), "Unknown fund");
+  assert(fundStatus.lookup(id) == FundStatus.DRAFT, "Fund is not a draft");
+  assert(budget > 0, "Budget must be positive");
+  assert(awardCap > 0, "Award capacity must be positive");
+  assert(applicationStart < applicationEnd, "Invalid application period");
+
+  fundBudget.insert(id, disclose(budget));
+  fundAwardCap.insert(id, disclose(awardCap));
+  fundApplicationStart.insert(id, disclose(applicationStart));
+  fundApplicationEnd.insert(id, disclose(applicationEnd));
+}
+
+export circuit createCriteriaDraft(
+  fundId: Bytes<32>,
+  criteriaId: Bytes<32>,
+  ordinal: Uint<32>,
+  policyCommitment: Bytes<32>
+): [] {
+  assert(donorKey(donorSecret()) == donorAuthorization, "Unauthorized donor");
+  const fund = disclose(fundId);
+  const criteria = disclose(criteriaId);
+  assert(fundStatus.member(fund), "Unknown fund");
+  assert(fundStatus.lookup(fund) != FundStatus.CLOSED, "Fund is closed");
+  assert(!criteriaStatus.member(criteria), "Criteria version already exists");
+  assert(ordinal > 0, "Criteria ordinal must be positive");
+
+  criteriaStatus.insert(criteria, CriteriaStatus.DRAFT);
+  criteriaFund.insert(criteria, fund);
+  criteriaCampaign.insert(criteria, fundCampaign.lookup(fund));
+  criteriaOrdinal.insert(criteria, disclose(ordinal));
+  criteriaCommitment.insert(criteria, disclose(policyCommitment));
+}
+
+export circuit updateCriteriaDraft(criteriaId: Bytes<32>, policyCommitment: Bytes<32>): [] {
+  assert(donorKey(donorSecret()) == donorAuthorization, "Unauthorized donor");
+  const criteria = disclose(criteriaId);
+  assert(criteriaStatus.member(criteria), "Unknown criteria version");
+  assert(criteriaStatus.lookup(criteria) == CriteriaStatus.DRAFT, "Published policy is immutable");
+  criteriaCommitment.insert(criteria, disclose(policyCommitment));
+}
+
+export circuit publishCriteria(fundId: Bytes<32>, criteriaId: Bytes<32>): [] {
+  assert(donorKey(donorSecret()) == donorAuthorization, "Unauthorized donor");
+  const fund = disclose(fundId);
+  const criteria = disclose(criteriaId);
+  assert(fundStatus.member(fund), "Unknown fund");
+  assert(fundStatus.lookup(fund) != FundStatus.CLOSED, "Fund is closed");
+  assert(criteriaStatus.member(criteria), "Unknown criteria version");
+  assert(criteriaFund.lookup(criteria) == fund, "Criteria belongs to another fund");
+  assert(criteriaStatus.lookup(criteria) == CriteriaStatus.DRAFT, "Criteria already published");
+
+  const ordinal = criteriaOrdinal.lookup(criteria);
+  if (latestCriteria.member(fund)) {
+    const previous = latestCriteria.lookup(fund);
+    assert(ordinal == (criteriaOrdinal.lookup(previous) + 1) as Uint<32>, "Criteria ordinal is stale or skipped");
+  } else {
+    assert(ordinal == 1, "First criteria ordinal must be one");
+  }
+
+  criteriaStatus.insert(criteria, CriteriaStatus.PUBLISHED);
+  latestCriteria.insert(fund, criteria);
+}
+
+export circuit openFund(fundId: Bytes<32>): [] {
+  assert(donorKey(donorSecret()) == donorAuthorization, "Unauthorized donor");
+  const fund = disclose(fundId);
+  assert(fundStatus.member(fund), "Unknown fund");
+  assert(fundStatus.lookup(fund) == FundStatus.DRAFT, "Fund cannot be opened from this state");
+  assert(latestCriteria.member(fund), "Fund requires a published criteria version");
+  assert(fundBudget.lookup(fund) > 0, "Budget must be positive");
+  assert(fundAwardCap.lookup(fund) > 0, "Award capacity must be positive");
+  assert(fundApplicationStart.lookup(fund) < fundApplicationEnd.lookup(fund), "Invalid application period");
+  fundStatus.insert(fund, FundStatus.OPEN);
+}
+
+export circuit closeFund(fundId: Bytes<32>): [] {
+  assert(donorKey(donorSecret()) == donorAuthorization, "Unauthorized donor");
+  const fund = disclose(fundId);
+  assert(fundStatus.member(fund), "Unknown fund");
+  assert(fundStatus.lookup(fund) == FundStatus.OPEN, "Fund cannot be closed from this state");
+  fundStatus.insert(fund, FundStatus.CLOSED);
+}
+
+export circuit createApplication(
+  applicationId: Bytes<32>,
+  fundId: Bytes<32>,
+  criteriaId: Bytes<32>
+): [] {
+  const app = disclose(applicationId);
+  const fund = disclose(fundId);
+  const criteria = disclose(criteriaId);
+  assert(!applicationStatus.member(app), "Application already exists");
+  assert(fundStatus.member(fund), "Unknown fund");
+  assert(fundStatus.lookup(fund) == FundStatus.OPEN, "Fund is not open");
+  assert(blockTimeGte(fundApplicationStart.lookup(fund)), "Application period has not started");
+  assert(blockTimeLt(fundApplicationEnd.lookup(fund)), "Application period has ended");
+  assert(criteriaStatus.member(criteria), "Unknown criteria version");
+  assert(criteriaStatus.lookup(criteria) == CriteriaStatus.PUBLISHED, "Criteria version is not published");
+  assert(criteriaFund.lookup(criteria) == fund, "Criteria belongs to another fund");
+  assert(criteriaCampaign.lookup(criteria) == fundCampaign.lookup(fund), "Criteria campaign mismatch");
+
+  const nullifier = disclose(claimNullifier(fundCampaign.lookup(fund), applicantSecret()));
+  const authorization = disclose(
+    applicationAuthorizationKey(app, fundCampaign.lookup(fund), applicantSecret())
+  );
+  assert(!usedNullifiers.member(nullifier), "Duplicate application for campaign");
+  usedNullifiers.insert(nullifier, true);
+  applicationStatus.insert(app, ApplicationStatus.DRAFT);
+  applicationFund.insert(app, fund);
+  applicationCampaign.insert(app, fundCampaign.lookup(fund));
+  applicationCriteria.insert(app, criteria);
+  applicationAuthorization.insert(app, authorization);
+}
+
+export circuit submitApplication(applicationId: Bytes<32>): [] {
+  const app = disclose(applicationId);
+  assert(applicationStatus.member(app), "Unknown application");
+  assert(applicationStatus.lookup(app) == ApplicationStatus.DRAFT, "Application is not a draft");
+  assert(
+    applicationAuthorizationKey(app, applicationCampaign.lookup(app), applicantSecret()) == applicationAuthorization.lookup(app),
+    "Applicant authorization mismatch"
+  );
+  applicationStatus.insert(app, ApplicationStatus.PROOF_PENDING);
+}
+
+// A designated fixture issuer updates this state for deterministic M2 demos.
+// This is a role-authorized fixture attestation, not ZKP or credential validation.
+export circuit recordEligibilityFixture(applicationId: Bytes<32>, eligible: Boolean): [] {
+  assert(fixtureIssuerKey(fixtureIssuerSecret()) == fixtureIssuerAuthorization, "Unauthorized eligibility fixture issuer");
+  const app = disclose(applicationId);
+  assert(applicationStatus.member(app), "Unknown application");
+  assert(applicationStatus.lookup(app) == ApplicationStatus.PROOF_PENDING, "Application is not awaiting eligibility");
+  if (disclose(eligible)) {
+    applicationStatus.insert(app, ApplicationStatus.ELIGIBLE);
+  } else {
+    applicationStatus.insert(app, ApplicationStatus.INELIGIBLE);
+  }
+}
+
+export circuit startCommitteeReview(applicationId: Bytes<32>): [] {
+  const app = disclose(applicationId);
+  const member = disclose(committeeKey(committeeSecret()));
+  assert(committeeMembers.member(member), "Unauthorized committee member");
+  assert(committeeMembers.lookup(member), "Committee member is inactive");
+  assert(applicationStatus.member(app), "Unknown application");
+  assert(applicationStatus.lookup(app) == ApplicationStatus.ELIGIBLE, "Only eligible applications can be reviewed");
+  applicationStatus.insert(app, ApplicationStatus.DECISION_PENDING);
+}
+
+export circuit decideApplication(
+  applicationId: Bytes<32>,
+  approved: Boolean,
+  reasonCode: Uint<16>
+): [] {
+  const app = disclose(applicationId);
+  const member = disclose(committeeKey(committeeSecret()));
+  assert(committeeMembers.member(member), "Unauthorized committee member");
+  assert(committeeMembers.lookup(member), "Committee member is inactive");
+  assert(applicationStatus.member(app), "Unknown application");
+  assert(applicationStatus.lookup(app) == ApplicationStatus.DECISION_PENDING, "Application is not awaiting a decision");
+  applicationDecisionCode.insert(app, disclose(reasonCode));
+  applicationDecisionCriteria.insert(app, applicationCriteria.lookup(app));
+  if (disclose(approved)) {
+    applicationStatus.insert(app, ApplicationStatus.APPROVED);
+  } else {
+    applicationStatus.insert(app, ApplicationStatus.REJECTED);
+  }
+}
+
+export circuit allocateAward(applicationId: Bytes<32>, awardId: Bytes<32>, amount: Uint<64>): [] {
+  assert(donorKey(donorSecret()) == donorAuthorization, "Unauthorized donor");
+  const app = disclose(applicationId);
+  const award = disclose(awardId);
+  assert(!awardByApplication.member(app), "Application already has an award");
+  assert(!awardApplication.member(award), "Award ID already exists");
+  assert(applicationStatus.member(app), "Unknown application");
+  assert(applicationStatus.lookup(app) == ApplicationStatus.APPROVED, "Only approved applications can receive awards");
+
+  const fund = applicationFund.lookup(app);
+  const awarded = fundAwardedTotal.lookup(fund);
+  assert(amount > 0, "Award amount must be positive");
+  assert(fundAwardCount.lookup(fund) < fundAwardCap.lookup(fund), "Award capacity exceeded");
+  assert(amount <= fundBudget.lookup(fund) - awarded, "Fund budget exceeded");
+
+  awardByApplication.insert(app, award);
+  awardApplication.insert(award, app);
+  awardAmount.insert(award, disclose(amount));
+  awardCriteria.insert(award, applicationCriteria.lookup(app));
+  fundAwardedTotal.insert(fund, disclose((awarded + amount) as Uint<64>));
+  fundAwardCount.insert(fund, (fundAwardCount.lookup(fund) + 1) as Uint<32>);
+  applicationStatus.insert(app, ApplicationStatus.AWARDED);
+}
+
+export circuit recordMockPayout(
+  awardId: Bytes<32>,
+  payoutId: Bytes<32>,
+  mockReferenceId: Bytes<32>
+): [] {
+  assert(donorKey(donorSecret()) == donorAuthorization, "Unauthorized donor");
+  const award = disclose(awardId);
+  const payout = disclose(payoutId);
+  const reference = disclose(mockReferenceId);
+  assert(awardApplication.member(award), "Unknown award");
+  assert(!payoutByAward.member(award), "Payout already recorded for award");
+  assert(!payoutAward.member(payout), "Payout ID already exists");
+
+  payoutByAward.insert(award, payout);
+  payoutAward.insert(payout, award);
+  payoutMockReference.insert(payout, reference);
+  payoutStatus.insert(payout, PayoutStatus.RECORDED);
+  applicationStatus.insert(awardApplication.lookup(award), ApplicationStatus.PAYOUT_RECORDED);
+}
+
+export circuit transitionMockPayout(payoutId: Bytes<32>, settled: Boolean): [] {
+  assert(donorKey(donorSecret()) == donorAuthorization, "Unauthorized donor");
+  const payout = disclose(payoutId);
+  assert(payoutStatus.member(payout), "Unknown payout record");
+  assert(payoutStatus.lookup(payout) == PayoutStatus.RECORDED, "Payout record is already terminal");
+  if (disclose(settled)) {
+    payoutStatus.insert(payout, PayoutStatus.SIMULATED_SETTLED);
+  } else {
+    payoutStatus.insert(payout, PayoutStatus.SIMULATED_FAILED);
+  }
+}

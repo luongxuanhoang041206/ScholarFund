@@ -210,3 +210,34 @@ compiler to that version:
 compact update <version>
 compact use <version>
 ```
+
+## ScholarFund v0 (M2)
+
+M2 adds a separate `scholarfund-v0` Compact contract and keeps the M1 `hello-world` contract, deployment scripts, and smoke check intact. The M2 simulation executes compiler-generated Compact circuits against the installed Compact runtime; it is not a live devnet deployment. It covers Fund, versioned Criteria, Application, committee decision, Award, and simulated PayoutRecord transitions.
+
+The checked toolchain is Compact compiler **0.31.1** (language 0.23), Compact runtime **0.16.0**, and Midnight.js **4.1.1**. Keep the compiler/runtime/network pairing aligned; do not update the compiler by itself. Role checks use private witness secrets and on-ledger domain-separated hashes because this compiler predates `kernel.caller()`.
+
+Compile and test with Compact 0.31.1 and Node.js 22.6 or later. On Linux/WSL with Node installed, use `npm run`. On Windows from this WSL UNC checkout, pass PowerShell as npm's script shell so the current UNC directory is preserved:
+
+```bash
+# Fast compile for in-memory Compact circuit tests (no proving keys)
+npm --script-shell powershell.exe run compile:m2:fast
+npm --script-shell powershell.exe run test:m2
+
+# Run the synthetic policy → application → committee → award → payout flow
+npm --script-shell powershell.exe run demo:m2
+
+# Start the step-by-step interactive manual demo
+npm --script-shell powershell.exe run cli:m2
+
+# Full compile, including proving keys
+npm --script-shell powershell.exe run compile:m2
+```
+
+`test:m2`, `demo:m2`, and `cli:m2` use Node's built-in TypeScript stripping and need no extra test dependency. In `cli:m2`, use menu options 1→9 to create a demo Fund and Criteria, submit an Application, enter fixture eligibility, review and decide, allocate an Award, and simulate payout. Option 9 displays the public ledger summary. Everything is in memory and is discarded on exit. On Windows, run Compact compilation inside WSL as described above. The in-memory suite does not prove real-chain transaction acceptance or indexer behavior; `npm run test:e2e` remains the M1 deployed-contract smoke/readback check.
+
+### Try M2 on the local Docker devnet
+
+M2 also has separate local-chain scripts using the current M1-compatible local Ledger 8 stack. Start Docker Desktop, then follow [the M2 local devnet guide](docs/testnet/LOCAL_DEVNET_M2_GUIDE.md). The M2 local CLI sends real transactions to the Docker chain; this is distinct from `cli:m2`, which is only an in-memory simulator. These local scripts are hard-wired to `undeployed`. They are not testnet deployment scripts; public networks now require the Ledger 9 migration described in `docs/testnet/`.
+
+M2 eligibility is set by a role-authorized synthetic fixture issuer. It is not ZKP verification or credential issuer validation. Payout status is simulated and does not transfer money. The criteria digest is a deterministic SHA-256 integrity digest over canonical public policy JSON and has no hiding property. See [M2 domain model](docs/architecture/domain-model.md), [criteria integrity](docs/architecture/criteria-integrity.md), [threat model](docs/security/threat-model.md), and [M2 completion report](docs/milestones/M2-completion-report.md).
