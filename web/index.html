@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ScholarFund · Không gian điều phối</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">S</span><div><strong>ScholarFund</strong><small>Workspace</small></div></div>
+      <div class="nav-label">KHÔNG GIAN LÀM VIỆC</div>
+      <nav id="navigation" aria-label="Điều hướng chính">
+        <button data-page="overview" class="nav-item active"><span class="nav-icon">◫</span> Tổng quan</button>
+        <button data-page="applications" class="nav-item"><span class="nav-icon">▤</span> Hồ sơ</button>
+        <button data-page="funds" class="nav-item"><span class="nav-icon">◇</span> Quỹ học bổng</button>
+        <button data-page="activity" class="nav-item"><span class="nav-icon">◷</span> Hoạt động</button>
+      </nav>
+      <div class="sidebar-bottom"><div class="avatar">SF</div><div><strong>Điều phối viên</strong><small>Không gian demo</small></div></div>
+    </aside>
+    <main>
+      <header class="topbar"><div class="breadcrumb">Workspace <span>/</span> <strong id="crumb">Tổng quan</strong></div><span class="demo-badge"><i></i> Dữ liệu mẫu</span></header>
+      <div class="content" id="content"></div>
+    </main>
+  </div>
+  <dialog id="detail-dialog"><div id="dialog-content"></div><form method="dialog"><button class="button secondary">Đóng</button></form></dialog>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

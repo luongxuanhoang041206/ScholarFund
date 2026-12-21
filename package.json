@@ -6,6 +6,7 @@
   "author": "",
   "license": "MIT",
   "scripts": {
+    "ui": "node scripts/serve-ui.mjs",
     "compile": "compact compile contracts/hello-world.compact contracts/managed/hello-world",
     "compile:m2": "node scripts/compile-m2.mjs",
     "compile:m2:fast": "node scripts/compile-m2.mjs --skip-zk",

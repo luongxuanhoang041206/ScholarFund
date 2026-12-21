@@ -1,5 +1,11 @@
 # scholarfund
 
+## Dashboard demo và bàn giao
+
+Máy mới chưa có công cụ? Xem [hướng dẫn cài từ đầu](docs/SETUP_FROM_SCRATCH.md).
+
+Chạy `npm run ui` rồi mở địa chỉ được in trong terminal. Dashboard dùng dữ liệu mẫu trong trình duyệt và chưa kết nối hợp đồng. Xem [hướng dẫn bàn giao](docs/HANDOVER.md) để biết cấu trúc, cách chạy M2 và danh sách tiếp nhận.
+
 A Midnight Network smart contract scaffolded with create-mn-app.
 
 ## Quick start
